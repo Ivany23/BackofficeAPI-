@@ -46,15 +46,8 @@
   </section>
 
   <section class="aviso">
-    <h2>Novo (27/11/2026): 3 colunas no PAP</h2>
-    <p>O <code>product_availability_price</code> passou a ter 3 colunas novas (Novembro em diante; Setembro e Outubro ficam vazios). Se o Power BI já está ligado, só é preciso trocar a consulta do PAP:</p>
-    <table class="mini">
-      <tr><th>Coluna</th><th>Significa</th><th>Tipo</th><th>No BeatRoute chama-se</th></tr>
-      <tr><td><code>facings</code></td><td>Nº de frentes do produto na prateleira</td><td>Número inteiro</td><td>Stock Transaction No. of Facings</td></tr>
-      <tr><td><code>units_available</code></td><td>Unidades disponíveis</td><td>Número inteiro</td><td>Stock Transaction Units available</td></tr>
-      <tr><td><code>packs_available</code></td><td>Packs (grades) disponíveis</td><td>Número decimal</td><td>Stock Transaction Packs available</td></tr>
-      <tr><td><code>boxes_available</code></td><td>Caixas equivalentes = <code>units_available</code> ÷ unidades por caixa do SKU (tray/case 4x6 = 24; grade 2M/Impala/Txilar 500ml = 12; Heineken Crate = 20; vinhos/Amarula = 6), arredondado a caixas inteiras como =ARRED(…;0) do Excel (0,42 → 0; 0,81 → 1; 12,75 → 13)</td><td>Número inteiro</td><td>— (calculada, 30/11)</td></tr>
-    </table>
+    <h2>Novo (01/12/2026): coluna boxes_available no PAP</h2>
+    <p>O <code>product_availability_price</code> tem no fim a coluna <b><code>boxes_available</code></b> (número inteiro): caixas disponíveis do SKU na loja = unidades contadas no BeatRoute ÷ unidades por caixa (tray/case 4x6 = 24; grade 2M / Impala / Txilar 500ml = 12; Heineken Crate = 20; vinhos / Amarula = 6), arredondado como <code>=ARRED(…;0)</code> do Excel (0,42 → 0; 0,81 → 1; 12,75 → 13). Novembro em diante; Setembro e Outubro ficam vazios. As colunas facings / units_available / packs_available já não fazem parte do PAP.</p>
     <p><b>01/12/2026 — coluna <code>brand</code> corrigida:</b> Castle Lite, Corona, 2M e Impala (concorrência, CDM / AB InBev) e Brutal Fruit estavam como "Heineken" / "TXILAR". Agora <code>brand</code> tem a marca real, nos 3 meses.</p>
     <ol class="passos">
       <li>Power BI Desktop → <b>Base → Transformar dados</b> (abre o Editor do Power Query).</li>
@@ -62,9 +55,8 @@
       <li>Apague tudo e cole o bloco <code>product_availability_price</code> do ponto 3 (botão <b>Copiar</b>) → <b>Concluído</b>.</li>
       <li>Faça o mesmo na consulta <code>fnTabela</code> com o bloco <code>fnTabela</code> do ponto 3 (passa a tratar valores que não são número).</li>
       <li>Se aparecer "The import fnTabela matches no exports": o ficheiro ainda não tem as consultas da API — cole os 8 blocos do ponto 3 (ApiBase, ChaveApi, fnTabela e as 5 tabelas).</li>
-      <li><b>Fechar e aplicar</b>. As 3 colunas aparecem no fim da tabela: <code>facings</code>, <code>units_available</code> e <code>packs_available</code>.</li>
+      <li><b>Fechar e aplicar</b>. A coluna <code>boxes_available</code> aparece no fim da tabela.</li>
     </ol>
-    <p class="muted">Valores que não são número (ex.: 65 leituras de <code>units_available</code> com só ".") ficam vazios no Power BI em vez de erro. Os dados da API não são alterados.</p>
   </section>
 
   <section>
