@@ -49,6 +49,7 @@
     <h2>Novo (01/12/2026): coluna boxes_available no PAP</h2>
     <p>O <code>product_availability_price</code> tem no fim a coluna <b><code>boxes_available</code></b> (número inteiro): caixas disponíveis do SKU na loja = unidades contadas no BeatRoute ÷ unidades por caixa (tray/case 4x6 = 24; grade 2M / Impala / Txilar 500ml = 12; Heineken Crate = 20; vinhos / Amarula = 6), arredondado como <code>=ARRED(…;0)</code> do Excel (0,42 → 0; 0,81 → 1; 12,75 → 13). Novembro em diante; Setembro e Outubro ficam vazios. As colunas facings / units_available / packs_available já não fazem parte do PAP.</p>
     <p><b>01/12/2026 — coluna <code>brand</code> corrigida:</b> Castle Lite, Corona, 2M e Impala (concorrência, CDM / AB InBev) e Brutal Fruit estavam como "Heineken" / "TXILAR". Agora <code>brand</code> tem a marca real, nos 3 meses.</p>
+    <p><b>01/12/2026 — <code>visibility_quality</code> com 2 itens novos (Novembro em diante):</b> <code>Hunter's Family 65MZN Poster</code> e <code>3.9. Is the product protected from sun and rain?</code> (Yes / No), que já estavam no questionário BeatRoute. Novembro passa a 17 itens por visita; Setembro e Outubro continuam com 15. Não é preciso mudar nada no Power BI: basta <b>Actualizar</b>.</p>
     <ol class="passos">
       <li>Power BI Desktop → <b>Base → Transformar dados</b> (abre o Editor do Power Query).</li>
       <li>À esquerda, clique na consulta <code>product_availability_price</code> → <b>Base → Editor avançado</b>.</li>
