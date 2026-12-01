@@ -53,7 +53,7 @@
       <tr><td><code>facings</code></td><td>Nº de frentes do produto na prateleira</td><td>Número inteiro</td><td>Stock Transaction No. of Facings</td></tr>
       <tr><td><code>units_available</code></td><td>Unidades disponíveis</td><td>Número inteiro</td><td>Stock Transaction Units available</td></tr>
       <tr><td><code>packs_available</code></td><td>Packs (grades) disponíveis</td><td>Número decimal</td><td>Stock Transaction Packs available</td></tr>
-      <tr><td><code>boxes_available</code></td><td>Caixas equivalentes = <code>units_available</code> ÷ unidades por caixa do SKU (tray/case 4x6 = 24; grade 2M/Impala/Txilar 500ml = 12; Heineken Crate = 20; vinhos/Amarula = 6), 2 casas decimais</td><td>Número decimal</td><td>— (calculada, 30/11)</td></tr>
+      <tr><td><code>boxes_available</code></td><td>Caixas equivalentes = <code>units_available</code> ÷ unidades por caixa do SKU (tray/case 4x6 = 24; grade 2M/Impala/Txilar 500ml = 12; Heineken Crate = 20; vinhos/Amarula = 6), arredondado a caixas inteiras como =ARRED(…;0) do Excel (0,42 → 0; 0,81 → 1; 12,75 → 13)</td><td>Número inteiro</td><td>— (calculada, 30/11)</td></tr>
     </table>
     <p><b>01/12/2026 — coluna <code>brand</code> corrigida:</b> Castle Lite, Corona, 2M e Impala (concorrência, CDM / AB InBev) e Brutal Fruit estavam como "Heineken" / "TXILAR". Agora <code>brand</code> tem a marca real, nos 3 meses.</p>
     <ol class="passos">
