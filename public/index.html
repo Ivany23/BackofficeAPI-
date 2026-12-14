@@ -202,7 +202,7 @@
               <option value="admin">Administrador</option>
             </select>
             <input id="u-auditor-nome" type="text" placeholder="Nome nos relatórios (se auditor)">
-            <input id="u-pass" type="password" placeholder="Palavra-passe (obrigatória ao criar)">
+            <input id="u-pass" type="password" placeholder="Palavra-passe (obrigatória ao criar)" autocomplete="new-password">
             <label class="chk-inline"><input id="u-ativo" type="checkbox" checked> Ativo</label>
           </div>
           <div class="proj-checks" id="u-projetos"></div>
@@ -236,8 +236,8 @@
 <div class="modal-fundo" id="modal-pass" hidden>
   <form class="folha-card vidro" id="form-pass">
     <h2>Alterar palavra-passe</h2>
-    <input id="pass-atual" type="password" placeholder="Palavra-passe actual" required>
-    <input id="pass-nova" type="password" placeholder="Nova palavra-passe (mín. 6 caracteres)" required>
+    <input id="pass-atual" type="password" placeholder="Palavra-passe actual" autocomplete="current-password" required>
+    <input id="pass-nova" type="password" placeholder="Nova palavra-passe (mín. 6 caracteres)" autocomplete="new-password" required>
     <div style="display:flex;gap:8px;justify-content:center">
       <button type="submit" class="primario" style="flex:1">Guardar</button>
       <button type="button" class="vidro-btn" id="fechar-pass">Cancelar</button>
