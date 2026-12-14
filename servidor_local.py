@@ -22,6 +22,12 @@ class Local(SimpleHTTPRequestHandler):
     def do_GET(self):
         return Api.do_GET(self) if self.path.startswith('/api/') else super().do_GET()
 
+    def do_POST(self):
+        return Api.do_POST(self) if self.path.startswith('/api/') else self.send_error(405)
+
+    def do_OPTIONS(self):
+        return Api.do_OPTIONS(self) if self.path.startswith('/api/') else super().do_OPTIONS()
+
 
 if __name__ == '__main__':
     print('http://localhost:8000')

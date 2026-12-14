@@ -12,10 +12,11 @@
   const DIAS_SEM = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const CATS = ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--c7'];
-  const CHAVE_LS = 'chave_api';
+  const SESSAO_LS = 'sessao_heineken_v1';
 
-  let D = null, M = null, iMes = 0;
+  let SESSAO = null, D = null, DA = null, M = null, MA = null, iMes = 0;
   let mapa = null, camada = null, tiles = null;
+  let audMapa = null, audCamada = null, audTiles = null;
   const filtro = { sem: -1, aud: -1, prov: -1, st: new Set([1, 0]) };
 
   /* ---------------- dica (tooltip) ---------------- */
@@ -34,52 +35,97 @@
     el.addEventListener('pointerleave', esconder);
   }
 
-  /* ---------------- chave e decifrar ---------------- */
-  const lerLS = () => { try { return localStorage.getItem(CHAVE_LS) || ''; } catch { return ''; } };
-  const gravarLS = v => { try { v ? localStorage.setItem(CHAVE_LS, v) : localStorage.removeItem(CHAVE_LS); } catch { /* sem storage */ } };
+  /* ---------------- sessao, login e decifragem ---------------- */
+  const lerSessao = () => {
+    try {
+      const s = JSON.parse(localStorage.getItem(SESSAO_LS) || 'null');
+      if (!s?.token || !s?.user || !s?.chave_dados) return null;
+      const payload = JSON.parse(atob(s.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/')));
+      if (!payload.exp || payload.exp * 1000 < Date.now()) { localStorage.removeItem(SESSAO_LS); return null; }
+      return s;
+    } catch { return null; }
+  };
+  const gravarSessao = v => { try { v ? localStorage.setItem(SESSAO_LS, JSON.stringify(v)) : localStorage.removeItem(SESSAO_LS); } catch { /* sem storage */ } };
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-  let ficheiro = null;
-  async function obterFicheiro() {
-    if (ficheiro) return ficheiro;
-    const r = await fetch('dados/painel.enc', { cache: 'no-cache' });
+  async function decifrarUrl(url, chave) {
+    const r = await fetch(url, { cache: 'no-cache' });
     if (!r.ok) throw new Error('ficheiro de dados não encontrado (' + r.status + ')');
-    ficheiro = await r.json();
-    return ficheiro;
-  }
-
-  async function decifrar(chave) {
-    const f = await obterFicheiro();
+    const f = await r.json();
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(chave), 'PBKDF2', false, ['deriveKey']);
     const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(f.sal), iterations: f.it },
       base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     let gz;
     try {
       gz = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(f.iv), additionalData: new TextEncoder().encode(f.ad) }, k, b64(f.ct));
-    } catch { const e = new Error('Chave inválida'); e.chave = true; throw e; }
+    } catch { const e = new Error('Não foi possível decifrar os dados.'); e.chave = true; throw e; }
     const txt = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     return JSON.parse(txt);
   }
 
-  async function abrir(chave) {
-    const msg = $('msg'), btn = $('abrir');
-    msg.className = 'folha-msg'; msg.textContent = 'A abrir…'; btn.disabled = true;
-    try {
-      if (!window.crypto?.subtle || !window.DecompressionStream) throw new Error('Este browser é antigo. Use o Chrome, Edge ou Safari actualizados.');
-      D = await decifrar(chave);
-      gravarLS(chave);
-      $('folha').hidden = true; $('app').hidden = false; $('tabbar').hidden = false; $('meses').hidden = false; $('sair').hidden = false;
+  function prepararCabecalho(u) {
+    const papel = u.perfil === 'admin' ? 'Administrador' : u.perfil === 'supervisor' ? 'Supervisor' : 'Auditor';
+    $('user-badge').textContent = `${u.nome_completo} · ${papel}`;
+    $('user-badge').hidden = false;
+    $('btn-pass').hidden = false;
+    $('sair').hidden = false;
+    $('meses').hidden = false;
+    $('btn-admin').hidden = u.perfil !== 'admin';
+    $('link-doc').hidden = u.perfil === 'auditor';
+    if (u.projetos?.length) {
+      $('f-projeto').innerHTML = u.projetos.map(p => `<option value="${esc(p.codigo)}">${esc(p.nome)}</option>`).join('');
+      $('f-projeto').hidden = false;
+    } else {
+      $('f-projeto').hidden = true;
+    }
+  }
+
+  async function entrarComSessao(s) {
+    SESSAO = s;
+    const u = s.user;
+    if (!window.crypto?.subtle || !window.DecompressionStream) throw new Error('Este browser é antigo. Use o Chrome, Edge ou Safari actualizados.');
+    prepararCabecalho(u);
+    if (u.perfil === 'auditor') {
+      DA = await decifrarUrl(`dados/auditores/${encodeURIComponent(u.username)}.enc`, s.chave_dados);
+      $('folha').hidden = true;
+      $('app').hidden = true; $('tabbar').hidden = true;
+      $('app-auditor').hidden = false; $('tabbar-auditor').hidden = false;
+      iniciarAuditor();
+    } else {
+      D = await decifrarUrl('dados/painel.enc', s.chave_dados);
+      $('folha').hidden = true;
+      $('app-auditor').hidden = true; $('tabbar-auditor').hidden = true;
+      $('app').hidden = false; $('tabbar').hidden = false;
       iniciar();
+    }
+  }
+
+  async function fazerLogin(username, password) {
+    const msg = $('msg'), btn = $('abrir');
+    msg.className = 'folha-msg'; msg.textContent = 'A autenticar…'; btn.disabled = true;
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const res = await r.json();
+      if (!r.ok) throw new Error(res.erro || 'Falha na autenticação');
+      gravarSessao(res);
+      await entrarComSessao(res);
     } catch (e) {
       $('folha').hidden = false;
       msg.className = 'folha-msg erro';
-      msg.textContent = e.chave ? 'Chave inválida. Confirme e cole outra vez.' : 'Não foi possível abrir: ' + e.message;
-      if (e.chave) gravarLS('');
+      msg.textContent = e.message;
+      if (e.chave) gravarSessao(null);
     } finally { btn.disabled = false; }
   }
 
-  $('form-chave').addEventListener('submit', e => { e.preventDefault(); abrir($('chave').value.trim()); });
-  $('sair').addEventListener('click', () => { gravarLS(''); location.reload(); });
+  $('form-login').addEventListener('submit', e => {
+    e.preventDefault();
+    fazerLogin($('username').value.trim(), $('password').value);
+  });
+  $('sair').addEventListener('click', () => { gravarSessao(null); location.reload(); });
 
   /* ---------------- controlo segmentado ---------------- */
   function moverPolegar(seg) {
@@ -377,21 +423,279 @@
   }
 
   /* ---------------- barra de separadores (scroll spy) ---------------- */
-  function separadores() {
-    const links = [...document.querySelectorAll('.tabbar a')];
+  function separadores(tabSel = '#tabbar a', secSel = '#app .bloco-sec') {
+    const links = [...document.querySelectorAll(tabSel)];
+    if (!links.length) return;
     const obs = new IntersectionObserver(ents => {
       ents.forEach(e => {
         if (e.isIntersecting) links.forEach(a => a.classList.toggle('ativo', a.dataset.s === e.target.id));
       });
     }, { rootMargin: '-40% 0px -55% 0px' });
-    document.querySelectorAll('.bloco-sec').forEach(s => obs.observe(s));
+    document.querySelectorAll(secSel).forEach(s => obs.observe(s));
     links[0].classList.add('ativo');
   }
 
+  /* ---------------- portal do auditor ---------------- */
+  function iniciarAuditor() {
+    if (!DA.meses?.length) {
+      $('aud-titulo').textContent = DA.auditor_nome || SESSAO.user.nome_completo;
+      $('aud-sobre').textContent = 'Sem leituras registadas';
+      return;
+    }
+    iMes = DA.meses.length - 1;
+    montarSeg($('meses'), DA.meses.map((m, i) => [m.rotulo.replace(/ \d+$/, ''), i, m.rotulo]), iMes, i => { iMes = i; mudarMesAuditor(); }, 'aria-selected');
+    $('aud-rodape').textContent = `Dados actualizados a ${new Date(DA.gerado_em).toLocaleString('pt-PT')} · dados até ${dataPT(DA.dados_ate)} · consulta local sem sobrecarga à base de dados.`;
+    $('aud-busca').addEventListener('input', desenharTabelaAuditor);
+    $('aud-f-estado').addEventListener('change', desenharTabelaAuditor);
+    separadores('#tabbar-auditor a', '#app-auditor .bloco-sec');
+    mudarMesAuditor();
+  }
+
+  function mudarMesAuditor() {
+    MA = DA.meses[iMes];
+    const k = MA.kpi;
+    const projs = (SESSAO.user.projetos || []).map(p => p.nome).join(' · ') || 'Heineken Retail Audit';
+    $('aud-sobre').textContent = `${projs} · ${MA.rotulo}`;
+    $('aud-titulo').textContent = DA.auditor_nome || SESSAO.user.nome_completo;
+    $('aud-estado-dados').innerHTML = `<span class="etiqueta viva">Dados até ${dataPT(MA.dados_ate)}</span>` +
+      `<span class="etiqueta">${fmt(k.dias_trabalhados)} dias com leituras</span>`;
+
+    const taxa = k.visitas ? 100 * k.done / k.visitas : 0;
+    const cards = [
+      ['Leituras (Visitas)', k.visitas, IC.visitas, '--c1', `${fmt(k.lojas)} lojas visitadas`, ''],
+      ['Audit done', k.done, IC.done, '--done', `<span class="delta">${pct(k.done, k.visitas, 1)}</span><span>das visitas</span>`, taxa],
+      ['Audit not done', k.not_done, IC.nd, '--nd', `${pct(k.not_done, k.visitas, 1)} das visitas`, null],
+      ['Assiduidade', `${String(k.assiduidade_pct).replace('.', ',')}%`, IC.dia, '--verde', `${fmt(k.dias_uteis - k.faltas)} de ${fmt(k.dias_uteis)} dias úteis`, k.assiduidade_pct],
+      ['Faltas (dias úteis)', k.faltas, IC.nd, '--c2', k.faltas ? 'dias úteis sem leituras' : 'sem faltas no período', null],
+      ['Dias trabalhados', k.dias_trabalhados, IC.aud, '--c3', `PAP: ${fmt(k.pap_visitas)} visitas`, null],
+    ];
+    $('aud-kpis').innerHTML = cards.map(([rot, val, ic, cor, det, anel]) => {
+      const r = 19, c = 2 * Math.PI * r;
+      const svgAnel = anel != null ? `<svg class="anel" viewBox="0 0 46 46" aria-hidden="true"><circle class="fundo" cx="23" cy="23" r="${r}"/><circle class="val" cx="23" cy="23" r="${r}" stroke-dasharray="${(anel / 100) * c} ${c}"/></svg>` : '';
+      return `<div class="kpi">${svgAnel}<div class="kpi-top"><span class="kpi-ic" style="background:var(${cor})">${ic}</span>${rot}</div>
+        <div class="kpi-val">${typeof val === 'number' ? fmt(val) : val}</div>
+        <div class="kpi-det">${det}</div></div>`;
+    }).join('');
+
+    // Faltas e assiduidade
+    $('aud-assid-info').textContent = `${fmt(k.dias_trabalhados)} dias com leituras · ${fmt(k.dias_uteis)} dias úteis (seg–sex) até ${dataPT(MA.dados_ate)}`;
+    if (MA.faltas_datas.length) {
+      $('aud-faltas-box').innerHTML = `<div class="cab-mini" style="margin-bottom:4px"><h3>Dias úteis sem leituras (${MA.faltas_datas.length})</h3><p>Datas de segunda a sexta-feira até ${dataPT(MA.dados_ate)} sem registo de visita</p></div>
+        <div class="faltas-lista">${MA.faltas_datas.map(d => `<span class="falta-tag">${dataPT(d)} (${DIAS_SEM[new Date(d + 'T12:00:00').getDay()]})</span>`).join('')}</div>`;
+    } else {
+      $('aud-faltas-box').innerHTML = `<span class="falta-ok">✓ Sem faltas registadas nos dias úteis até ${dataPT(MA.dados_ate)}</span>`;
+    }
+
+    // Semanas do auditor
+    $('aud-semanas').innerHTML = MA.semanas.map(s => {
+      const w = s.visitas ? 100 * s.done / s.visitas : 0;
+      return `<div class="sem-card${s.visitas ? '' : ' vazia'}">
+        <div class="s-tit"><b>Semana ${s.n}</b><span>${String(s.de).padStart(2, '0')}–${String(s.ate).padStart(2, '0')}/${MA.mes.slice(4)}</span></div>
+        <div class="s-val">${fmt(s.visitas)} <small>visitas</small></div>
+        <div class="s-barra">${s.visitas ? `<i style="width:${w}%;background:var(--done)"></i><i style="width:${100 - w}%;background:var(--nd)"></i>` : ''}</div>
+        <div class="s-det"><span>${s.visitas ? `${pct(s.done, s.visitas)} done` : 'sem leituras'}</span></div></div>`;
+    }).join('');
+
+    // Leituras diarias do auditor
+    const ano = +MA.mes.slice(0, 4), m = +MA.mes.slice(4);
+    const nDias = new Date(ano, m, 0).getDate();
+    const porDia = Object.fromEntries(MA.dias.map(([d, a, b]) => [+d.slice(8, 10), [a, b]]));
+    const max = Math.max(1, ...MA.dias.map(([, a, b]) => a + b));
+    const passo = max > 40 ? 20 : max > 16 ? 10 : 5;
+    const topo = Math.ceil(max / passo) * passo;
+    let html = '<div class="eixo-y">';
+    for (let v = 0; v <= topo; v += passo) html += `<div style="bottom:${100 * v / topo}%"><span>${v}</span></div>`;
+    html += '</div>';
+    for (let d = 1; d <= nDias; d++) {
+      const [a, b] = porDia[d] || [0, 0];
+      const ds = new Date(ano, m - 1, d).getDay();
+      const cls = ['col', ds === 0 || ds === 6 ? 'fds' : '', d > 1 && (d - 1) % 7 === 0 ? 'sem-ini' : ''].join(' ');
+      const so = a && b ? '' : ' so';
+      html += `<div class="${cls}" data-d="${d}">${b ? `<i class="n${so}" style="height:${100 * b / topo}%"></i>` : ''}${a ? `<i class="d${so}" style="height:${100 * a / topo}%"></i>` : ''}
+        ${d === 1 || d % 5 === 0 ? `<span class="x">${d}</span>` : ''}</div>`;
+    }
+    $('aud-dias').innerHTML = html;
+    $('aud-dias').querySelectorAll('.col').forEach(c => {
+      const d = +c.dataset.d, [a, b] = porDia[d] || [0, 0], ds = DIAS_SEM[new Date(ano, m - 1, d).getDay()];
+      comDica(c, `<b>${ds}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</b><br>
+        <span class="linha-d"><i class="pt done"></i>Done: <b>${fmt(a)}</b></span><span class="linha-d"><i class="pt nd"></i>Not done: <b>${fmt(b)}</b></span>Total: <b>${fmt(a + b)}</b>`);
+    });
+    const mediaDia = k.dias_trabalhados ? Math.round(k.visitas / k.dias_trabalhados) : 0;
+    $('aud-dias-info').textContent = `Média ${fmt(mediaDia)} leituras por dia trabalhado`;
+
+    desenharTabelaAuditor();
+    desenharMapaAuditor();
+  }
+
+  function desenharTabelaAuditor() {
+    if (!MA) return;
+    const q = ($('aud-busca').value || '').trim().toLowerCase();
+    const st = $('aud-f-estado').value;
+    const lista = MA.leituras.filter(l => {
+      if (st === 'done' && !l.done) return false;
+      if (st === 'nd' && l.done) return false;
+      if (q && !(`${l.loja} ${l.sem_id} ${l.prov} ${l.canal}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    $('aud-hist-info').textContent = `${fmt(lista.length)} de ${fmt(MA.leituras.length)} leituras em ${MA.rotulo}`;
+    $('aud-tabela').innerHTML = `<thead><tr><th>Data</th><th>Loja</th><th>SEM ID</th><th>Província</th><th>Canal</th><th>Estado</th><th>Detalhe</th></tr></thead><tbody>`
+      + (lista.length ? lista.map(l => `<tr>
+          <td>${dataPT(l.data)}</td>
+          <td class="nome" title="${esc(l.loja)}">${esc(l.loja)}</td>
+          <td>${esc(l.sem_id)}</td>
+          <td>${esc(l.prov)}</td>
+          <td>${esc(l.canal)}</td>
+          <td><span class="badge-st ${l.done ? 'done' : 'nd'}">${l.done ? 'Audit done' : 'Not done'}</span></td>
+          <td>${esc(l.detalhe)}</td>
+        </tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">Nenhuma leitura encontrada.</td></tr>')
+      + '</tbody>';
+  }
+
+  function desenharMapaAuditor() {
+    if (!window.L || !MA) return;
+    if (!audMapa) {
+      audMapa = L.map('aud-mapa', { preferCanvas: true }).setView([-18.7, 35.5], 5);
+      audTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(audMapa);
+      audCamada = L.layerGroup().addTo(audMapa);
+    }
+    audCamada.clearLayers();
+    const cD = css('--done'), cN = css('--nd'), borda = css('--bg') || '#fff';
+    const pts = [];
+    MA.leituras.forEach(l => {
+      if (l.lat == null || l.lon == null) return;
+      pts.push([l.lat, l.lon]);
+      L.circleMarker([l.lat, l.lon], { radius: 6, color: borda, weight: 1.2, fillColor: l.done ? cD : cN, fillOpacity: .92 })
+        .bindTooltip(`<b>${esc(l.loja)}</b><br>SEM ID ${esc(l.sem_id)} · ${esc(l.prov)}<br>${dataPT(l.data)} · <b style="color:${l.done ? cD : cN}">${l.done ? 'Audit done' : 'Audit not done'}</b>`,
+          { className: 'lt', direction: 'top', offset: [0, -6] })
+        .addTo(audCamada);
+    });
+    $('aud-mapa-info').textContent = `${fmt(pts.length)} lojas com GPS no mapa (${fmt(MA.leituras.length)} leituras)`;
+    setTimeout(() => {
+      audMapa.invalidateSize();
+      if (pts.length) audMapa.fitBounds(pts, { padding: [24, 24], maxZoom: 14 });
+    }, 60);
+  }
+
+  /* ---------------- admin: utilizadores e projetos ---------------- */
+  let ADMIN_CACHE = null;
+  async function apiAuth(url, opts = {}) {
+    const r = await fetch(url, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + SESSAO.token, ...(opts.headers || {}) },
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.erro || 'Erro no servidor');
+    return j;
+  }
+
+  function renderAdmin() {
+    const { projetos, utilizadores } = ADMIN_CACHE;
+    $('u-projetos').innerHTML = '<span style="font-size:12.5px;color:var(--muted);width:100%">Projetos associados (para Supervisor / Auditor):</span>' +
+      projetos.map(p => `<label class="chk-inline"><input type="checkbox" name="u-proj" value="${p.id}"> ${esc(p.nome)}</label>`).join('');
+    $('admin-projs-list').innerHTML = projetos.map(p =>
+      `<span class="etiqueta">${esc(p.codigo)} — ${esc(p.nome)} ${p.ativo ? '' : '(inativo)'}</span>`).join('');
+    $('admin-users-tbl').innerHTML = `<thead><tr><th>Username</th><th>Nome</th><th>Perfil</th><th>Projetos</th><th>Estado</th><th></th></tr></thead><tbody>` +
+      utilizadores.map(u => {
+        const pNomes = u.perfil === 'admin' ? 'Todos' : (u.projetos.map(id => projetos.find(p => p.id === id)?.nome || id).join(', ') || '—');
+        return `<tr>
+          <td><b>${esc(u.username)}</b></td>
+          <td>${esc(u.nome_completo)}</td>
+          <td>${esc(u.perfil)}</td>
+          <td>${esc(pNomes)}</td>
+          <td>${u.ativo ? 'Ativo' : 'Inativo'}</td>
+          <td><button type="button" class="btn-editar" data-u="${esc(u.username)}">Editar</button></td>
+        </tr>`;
+      }).join('') + '</tbody>';
+    $('admin-users-tbl').querySelectorAll('.btn-editar').forEach(b => b.addEventListener('click', () => {
+      const u = ADMIN_CACHE.utilizadores.find(x => x.username === b.dataset.u);
+      if (!u) return;
+      $('u-username').value = u.username;
+      $('u-nome').value = u.nome_completo;
+      $('u-perfil').value = u.perfil;
+      $('u-auditor-nome').value = u.auditor_nome || '';
+      $('u-pass').value = '';
+      $('u-ativo').checked = u.ativo;
+      document.querySelectorAll('input[name="u-proj"]').forEach(c => { c.checked = u.projetos.includes(+c.value); });
+      $('u-msg').textContent = `A editar ${u.username} (deixe a palavra-passe vazia para manter)`;
+    }));
+  }
+
+  async function abrirAdmin() {
+    $('modal-admin').hidden = false;
+    $('u-msg').textContent = 'A carregar…';
+    try {
+      ADMIN_CACHE = await apiAuth('/api/admin/dados');
+      renderAdmin();
+      $('u-msg').textContent = '';
+    } catch (e) { $('u-msg').className = 'folha-msg erro'; $('u-msg').textContent = e.message; }
+  }
+
+  $('btn-admin').addEventListener('click', abrirAdmin);
+  $('fechar-admin').addEventListener('click', () => { $('modal-admin').hidden = true; });
+  $('u-limpar').addEventListener('click', () => {
+    $('form-user').reset(); $('u-ativo').checked = true; $('u-msg').textContent = '';
+    document.querySelectorAll('input[name="u-proj"]').forEach(c => { c.checked = false; });
+  });
+  $('form-user').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('u-msg'); msg.className = 'folha-msg'; msg.textContent = 'A guardar…';
+    try {
+      const projs = [...document.querySelectorAll('input[name="u-proj"]:checked')].map(c => +c.value);
+      await apiAuth('/api/admin/utilizador', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('u-username').value.trim(),
+          nome_completo: $('u-nome').value.trim(),
+          perfil: $('u-perfil').value,
+          auditor_nome: $('u-auditor-nome').value.trim(),
+          password: $('u-pass').value,
+          ativo: $('u-ativo').checked,
+          projetos: projs,
+        }),
+      });
+      ADMIN_CACHE = await apiAuth('/api/admin/dados');
+      renderAdmin();
+      msg.textContent = 'Utilizador guardado.';
+    } catch (err) { msg.className = 'folha-msg erro'; msg.textContent = err.message; }
+  });
+  $('form-proj').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('p-msg'); msg.className = 'folha-msg'; msg.textContent = 'A guardar…';
+    try {
+      await apiAuth('/api/admin/projeto', {
+        method: 'POST',
+        body: JSON.stringify({ codigo: $('p-codigo').value.trim(), nome: $('p-nome').value.trim(), ativo: $('p-ativo').checked }),
+      });
+      ADMIN_CACHE = await apiAuth('/api/admin/dados');
+      renderAdmin();
+      $('form-proj').reset(); $('p-ativo').checked = true;
+      msg.textContent = 'Projeto guardado.';
+    } catch (err) { msg.className = 'folha-msg erro'; msg.textContent = err.message; }
+  });
+
+  /* ---------------- alterar password ---------------- */
+  $('btn-pass').addEventListener('click', () => { $('pass-msg').textContent = ''; $('form-pass').reset(); $('modal-pass').hidden = false; });
+  $('fechar-pass').addEventListener('click', () => { $('modal-pass').hidden = true; });
+  $('form-pass').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('pass-msg'); msg.className = 'folha-msg'; msg.textContent = 'A guardar…';
+    try {
+      await apiAuth('/api/alterar_password', {
+        method: 'POST',
+        body: JSON.stringify({ password_atual: $('pass-atual').value, password_nova: $('pass-nova').value }),
+      });
+      msg.textContent = 'Palavra-passe alterada.';
+      setTimeout(() => { $('modal-pass').hidden = true; }, 900);
+    } catch (err) { msg.className = 'folha-msg erro'; msg.textContent = err.message; }
+  });
+
   /* ---------------- inicio ---------------- */
-  const guardada = lerLS();
-  $('chave').value = guardada;
-  $('folha').hidden = false;
-  if (guardada) abrir(guardada);
-  else $('chave').focus();
+  const sGuardada = lerSessao();
+  if (sGuardada) {
+    entrarComSessao(sGuardada).catch(() => { gravarSessao(null); $('folha').hidden = false; $('username').focus(); });
+  } else {
+    $('folha').hidden = false;
+    $('username').focus();
+  }
 })();

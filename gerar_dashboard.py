@@ -19,13 +19,15 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+from api.auth import chave_auditor, gerar_username
 
 AQUI = Path(__file__).resolve().parent
 FONTE = Path(sys.argv[1]) if len(sys.argv) > 1 else \
@@ -66,6 +68,16 @@ def gps(lat, lon):
     return (round(la, 5), round(lo, 5)) if -27 <= la <= -10 and 30 <= lo <= 41.5 else None
 
 
+def cifrar_payload(dados, segredo, ad):
+    bruto = gzip.compress(json.dumps(dados, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 9)
+    sal, iv = os.urandom(16), os.urandom(12)
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=sal, iterations=ITER)
+    k = kdf.derive(segredo.encode('utf-8'))
+    ct = AESGCM(k).encrypt(iv, bruto, ad.encode('utf-8'))
+    b64 = lambda x: base64.b64encode(x).decode()
+    return {'v': 1, 'it': ITER, 'sal': b64(sal), 'iv': b64(iv), 'ad': ad, 'ct': b64(ct)}
+
+
 def main():
     demo, vdb, fb = ler('demographics'), ler('survey_visit_db'), ler('survey_feedback')
     pap = ler('product_availability_price', usecols=['visit_nu', 'auditor_name', 'brand', 'product', 'on_shelf',
@@ -76,7 +88,12 @@ def main():
     aud_demo = dict(zip(demo.visit_nu, demo.auditor_name))
     aud_pap = pap[pap.auditor_name != ''].drop_duplicates('visit_nu').set_index('visit_nu').auditor_name.to_dict()
 
+    pap_mes_visitas = {}
+    for m_id, g_pap in pap.groupby('survey_number'):
+        pap_mes_visitas[m_id] = set(g_pap['visit_nu'].unique())
+
     meses = []
+    auditores_meses = {}  # username -> {'auditor_nome': ..., 'meses': [...]}
     for mes in sorted(vdb.survey_number.unique()):
         v = vdb[vdb.survey_number == mes].copy()
         n = len(v)
@@ -167,31 +184,93 @@ def main():
                       'dados_ate': ultimo, 'kpi': k, 'semanas': semanas, 'dias': dias, 'auditores': auds,
                       'provincias': provs, 'canais': canais, 'feedback': fbc, 'status': contar(v.status_detalhado[~v.done], 'Sem detalhe', 6),
                       'produtos': prods, 'mapa': mapa, 'sem_gps': sem_gps})
+
+        # dados individuais por auditor (para painel do auditor, sem consultar o Neon)
+        ano_i, mes_i = int(mes[:4]), int(mes[4:])
+        ult_dia = int(ultimo[8:10])
+        dias_uteis_mes = [date(ano_i, mes_i, d).isoformat()
+                          for d in range(1, ult_dia + 1)
+                          if date(ano_i, mes_i, d).weekday() < 5]
+        pap_vis = pap_mes_visitas.get(mes, set())
+        for a_nome, g_aud in v.groupby('aud'):
+            if not a_nome:
+                continue
+            uname = gerar_username(a_nome)
+            if not uname:
+                continue
+            dias_aud = [[d, int(gd.done.sum()), int((~gd.done).sum())] for d, gd in g_aud.groupby('survey_date')]
+            dias_com_reg = {d for d, _, _ in dias_aud}
+            faltas_datas = [d for d in dias_uteis_mes if d not in dias_com_reg]
+            n_uteis = len(dias_uteis_mes)
+            n_faltas = len(faltas_datas)
+            assid_pct = round(100 * (n_uteis - n_faltas) / n_uteis, 1) if n_uteis else 100.0
+            sems_aud = [{'n': s + 1, 'de': s * 7 + 1, 'ate': min(s * 7 + 7, fim_mes),
+                         'visitas': int((g_aud.wk == s).sum()),
+                         'done': int(((g_aud.wk == s) & g_aud.done).sum())}
+                        for s in range(len(semanas))]
+            leituras = []
+            for r in g_aud.sort_values(['survey_date', 'sem_id'], ascending=[False, True]).itertuples():
+                pt = gps(loja.at[r.store_nu, 'store_latitude'], loja.at[r.store_nu, 'store_longitude'])
+                leituras.append({
+                    'data': r.survey_date,
+                    'loja': loja.at[r.store_nu, 'store_name'],
+                    'sem_id': r.sem_id,
+                    'prov': r.prov or 'Sem província',
+                    'canal': r.canal or 'Sem canal',
+                    'done': bool(r.done),
+                    'detalhe': r.status_detalhado or ('Audit done' if r.done else 'Sem detalhe'),
+                    'lat': pt[0] if pt else None,
+                    'lon': pt[1] if pt else None,
+                })
+            entry = auditores_meses.setdefault(uname, {'auditor_nome': a_nome, 'username': uname, 'meses': []})
+            entry['meses'].append({
+                'mes': mes,
+                'rotulo': f'{MESES_PT[mes_i]} {ano_i}',
+                'curto': MESES_PT[mes_i][:3],
+                'dados_ate': ultimo,
+                'kpi': {
+                    'visitas': len(g_aud),
+                    'done': int(g_aud.done.sum()),
+                    'not_done': int((~g_aud.done).sum()),
+                    'lojas': int(g_aud.store_nu.nunique()),
+                    'dias_trabalhados': len(dias_com_reg),
+                    'dias_uteis': n_uteis,
+                    'faltas': n_faltas,
+                    'assiduidade_pct': assid_pct,
+                    'pap_visitas': int(g_aud.visit_nu.isin(pap_vis).sum()),
+                },
+                'semanas': sems_aud,
+                'dias': dias_aud,
+                'faltas_datas': faltas_datas,
+                'leituras': leituras,
+            })
+
         print(f'  {mes}: {n:,} visitas ({k["done"]:,} done), {len(semanas)} semanas, {len(auds)} auditores, '
               f'{len(mapa["lat"]):,} no mapa, {sem_gps} sem GPS, {len(prods)} produtos Heineken')
 
+    api_key = chave_api()
     dados = {'gerado_em': datetime.now().isoformat(timespec='seconds'), 'dados_ate': vdb.survey_date.max(),
              'meses': meses}
-    bruto = gzip.compress(json.dumps(dados, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), 9)
-
-    sal, iv = os.urandom(16), os.urandom(12)
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=sal, iterations=ITER)
-    k = kdf.derive(chave_api().encode('utf-8'))
-    ct = AESGCM(k).encrypt(iv, bruto, b'heineken-dashboard-v1')
-    b64 = lambda x: base64.b64encode(x).decode()
     SAIDA.parent.mkdir(parents=True, exist_ok=True)
-    SAIDA.write_text(json.dumps({'v': 1, 'it': ITER, 'sal': b64(sal), 'iv': b64(iv), 'ad': 'heineken-dashboard-v1',
-                                 'ct': b64(ct)}), encoding='utf-8')
+    SAIDA.write_text(json.dumps(cifrar_payload(dados, api_key, 'heineken-dashboard-v1')), encoding='utf-8')
+
+    # gravar ficheiros cifrados individuais dos auditores
+    dir_aud = SAIDA.parent / 'auditores'
+    dir_aud.mkdir(parents=True, exist_ok=True)
+    for uname, info in auditores_meses.items():
+        payload_aud = {'gerado_em': dados['gerado_em'], 'dados_ate': dados['dados_ate'], **info}
+        enc_aud = cifrar_payload(payload_aud, chave_auditor(api_key, uname), f'heineken-auditor-{uname}')
+        (dir_aud / f'{uname}.enc').write_text(json.dumps(enc_aud), encoding='utf-8')
 
     # volta a ler o ficheiro gravado e confere
     f = json.loads(SAIDA.read_text(encoding='utf-8'))
     k2 = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=base64.b64decode(f['sal']), iterations=f['it']) \
-        .derive(chave_api().encode('utf-8'))
+        .derive(api_key.encode('utf-8'))
     volta = json.loads(gzip.decompress(AESGCM(k2).decrypt(base64.b64decode(f['iv']), base64.b64decode(f['ct']),
                                                           f['ad'].encode())))
     assert volta == json.loads(json.dumps(dados, ensure_ascii=False)), 'ficheiro cifrado nao volta aos mesmos dados'
     print(f'[OK] {SAIDA.relative_to(AQUI)}: {SAIDA.stat().st_size / 1024:,.0f} KB cifrados, dados ate '
-          f'{dados["dados_ate"]}, {len(meses)} meses')
+          f'{dados["dados_ate"]}, {len(meses)} meses, {len(auditores_meses)} auditores em {dir_aud.relative_to(AQUI)}')
 
 
 if __name__ == '__main__':

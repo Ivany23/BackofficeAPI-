@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlparse
 
 import psycopg2
 
+from api.auth import chave_auditor, criar_token, hash_password, verificar_token, verify_password
+
 TABELAS = ('demographics', 'survey_visit_db', 'survey_feedback', 'product_availability_price',
            'visibility_quality')
 POR_PAGINA = 10000   # PAP: ~3,2 MB por pagina (limite de resposta do Vercel: 4,5 MB)
@@ -134,6 +136,171 @@ def painel():
     }
 
 
+def _ler_json(req):
+    tam = int(req.headers.get('Content-Length', '0') or 0)
+    if tam <= 0 or tam > 1_000_000:
+        return {}
+    bruto = req.rfile.read(tam)
+    return json.loads(bruto.decode('utf-8'))
+
+
+def _bearer_token(req):
+    auth = req.headers.get('Authorization', '')
+    if auth.lower().startswith('bearer '):
+        return auth[7:].strip()
+    return ''
+
+
+def _projetos_utilizador(cur, uid, perfil):
+    if perfil == 'admin':
+        cur.execute('SELECT id, codigo, nome FROM powerbi.projetos WHERE ativo = TRUE ORDER BY id')
+    elif perfil == 'supervisor':
+        cur.execute("""
+            SELECT p.id, p.codigo, p.nome
+            FROM powerbi.projetos p
+            JOIN powerbi.supervisor_projetos sp ON sp.projeto_id = p.id
+            WHERE sp.utilizador_id = %s AND p.ativo = TRUE
+            ORDER BY p.id
+        """, (uid,))
+    else:
+        cur.execute("""
+            SELECT p.id, p.codigo, p.nome
+            FROM powerbi.projetos p
+            JOIN powerbi.auditor_projetos ap ON ap.projeto_id = p.id
+            WHERE ap.utilizador_id = %s AND p.ativo = TRUE
+            ORDER BY p.id
+        """, (uid,))
+    return [{'id': r[0], 'codigo': r[1], 'nome': r[2]} for r in cur.fetchall()]
+
+
+def fazer_login(username, password):
+    uname = (username or '').strip().lower()
+    if not uname or not password:
+        return None, 'Informe o username e a palavra-passe.'
+    with ligar() as con, con.cursor() as cur:
+        cur.execute("""
+            SELECT id, username, nome_completo, auditor_nome, perfil, password_hash, ativo
+            FROM powerbi.utilizadores
+            WHERE LOWER(username) = %s
+        """, (uname,))
+        row = cur.fetchone()
+        if not row or not verify_password(password, row[5]):
+            return None, 'Username ou palavra-passe inválidos.'
+        uid, u_db, nome, aud_nome, perfil, _, ativo = row
+        if not ativo:
+            return None, 'Conta desactivada. Contacte o administrador.'
+        projetos = _projetos_utilizador(cur, uid, perfil)
+    api_key = os.environ.get('POWERBI_API_KEY', '')
+    if not api_key:
+        raise RuntimeError('POWERBI_API_KEY nao configurada no servidor')
+    user = {
+        'id': uid,
+        'username': u_db,
+        'nome_completo': nome,
+        'auditor_nome': aud_nome,
+        'perfil': perfil,
+        'projetos': projetos,
+    }
+    token = criar_token({'id': uid, 'username': u_db, 'perfil': perfil, 'auditor_nome': aud_nome, 'nome_completo': nome})
+    chave_dados = api_key if perfil in ('admin', 'supervisor') else chave_auditor(api_key, u_db)
+    return {'token': token, 'user': user, 'chave_dados': chave_dados}, None
+
+
+def admin_listar():
+    with ligar() as con, con.cursor() as cur:
+        cur.execute('SELECT id, codigo, nome, ativo FROM powerbi.projetos ORDER BY id')
+        projetos = [{'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3]} for r in cur.fetchall()]
+        cur.execute("""
+            SELECT u.id, u.username, u.nome_completo, u.auditor_nome, u.perfil, u.ativo
+            FROM powerbi.utilizadores u
+            ORDER BY CASE u.perfil WHEN 'admin' THEN 1 WHEN 'supervisor' THEN 2 ELSE 3 END, u.username
+        """)
+        users = []
+        for uid, uname, nome, aud_nome, perfil, ativo in cur.fetchall():
+            users.append({
+                'id': uid, 'username': uname, 'nome_completo': nome,
+                'auditor_nome': aud_nome or '', 'perfil': perfil, 'ativo': ativo,
+                'projetos': [],
+            })
+        by_id = {u['id']: u for u in users}
+        cur.execute('SELECT utilizador_id, projeto_id FROM powerbi.supervisor_projetos')
+        for uid, pid in cur.fetchall():
+            if uid in by_id and by_id[uid]['perfil'] == 'supervisor':
+                by_id[uid]['projetos'].append(pid)
+        cur.execute('SELECT utilizador_id, projeto_id FROM powerbi.auditor_projetos')
+        for uid, pid in cur.fetchall():
+            if uid in by_id and by_id[uid]['perfil'] == 'auditor':
+                by_id[uid]['projetos'].append(pid)
+    return {'projetos': projetos, 'utilizadores': users}
+
+
+def admin_guardar_projeto(dados):
+    codigo = (dados.get('codigo') or '').strip().lower()
+    nome = (dados.get('nome') or '').strip()
+    ativo = bool(dados.get('ativo', True))
+    if not codigo or not nome:
+        return None, 'Código e nome do projeto são obrigatórios.'
+    with ligar() as con, con.cursor() as cur:
+        cur.execute("""
+            INSERT INTO powerbi.projetos (codigo, nome, ativo)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (codigo) DO UPDATE SET nome = EXCLUDED.nome, ativo = EXCLUDED.ativo
+            RETURNING id, codigo, nome, ativo
+        """, (codigo, nome, ativo))
+        r = cur.fetchone()
+        con.commit()
+    return {'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3]}, None
+
+
+def admin_guardar_utilizador(dados):
+    uname = (dados.get('username') or '').strip().lower()
+    nome = (dados.get('nome_completo') or '').strip()
+    aud_nome = (dados.get('auditor_nome') or '').strip() or None
+    perfil = (dados.get('perfil') or '').strip().lower()
+    password = dados.get('password') or ''
+    ativo = bool(dados.get('ativo', True))
+    proj_ids = [int(x) for x in (dados.get('projetos') or [])]
+    if not uname or not nome or perfil not in ('admin', 'supervisor', 'auditor'):
+        return None, 'Username, nome completo e perfil válido são obrigatórios.'
+    with ligar() as con, con.cursor() as cur:
+        cur.execute('SELECT id FROM powerbi.utilizadores WHERE LOWER(username) = %s', (uname,))
+        existe = cur.fetchone()
+        if existe:
+            uid = existe[0]
+            if password:
+                cur.execute("""
+                    UPDATE powerbi.utilizadores
+                    SET nome_completo = %s, auditor_nome = %s, perfil = %s, ativo = %s, password_hash = %s
+                    WHERE id = %s
+                """, (nome, aud_nome, perfil, ativo, hash_password(password), uid))
+            else:
+                cur.execute("""
+                    UPDATE powerbi.utilizadores
+                    SET nome_completo = %s, auditor_nome = %s, perfil = %s, ativo = %s
+                    WHERE id = %s
+                """, (nome, aud_nome, perfil, ativo, uid))
+        else:
+            if not password:
+                return None, 'Palavra-passe obrigatória para novo utilizador.'
+            cur.execute("""
+                INSERT INTO powerbi.utilizadores (username, nome_completo, auditor_nome, perfil, password_hash, ativo)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """, (uname, nome, aud_nome, perfil, hash_password(password), ativo))
+            uid = cur.fetchone()[0]
+
+        cur.execute('DELETE FROM powerbi.supervisor_projetos WHERE utilizador_id = %s', (uid,))
+        cur.execute('DELETE FROM powerbi.auditor_projetos WHERE utilizador_id = %s', (uid,))
+        if perfil == 'supervisor':
+            for pid in proj_ids:
+                cur.execute('INSERT INTO powerbi.supervisor_projetos (utilizador_id, projeto_id) VALUES (%s, %s) ON CONFLICT DO NOTHING', (uid, pid))
+        elif perfil == 'auditor':
+            for pid in proj_ids:
+                cur.execute('INSERT INTO powerbi.auditor_projetos (utilizador_id, projeto_id) VALUES (%s, %s) ON CONFLICT DO NOTHING', (uid, pid))
+        con.commit()
+    return {'ok': True, 'id': uid, 'username': uname}, None
+
+
 class handler(BaseHTTPRequestHandler):
     def _responder(self, codigo, corpo, tipo, extra=None):
         dados = corpo.encode('utf-8')
@@ -142,7 +309,8 @@ class handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(dados)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Headers', 'x-api-key')
+        self.send_header('Access-Control-Allow-Headers', 'x-api-key, authorization, content-type')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -158,11 +326,73 @@ class handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def do_POST(self):
+        try:
+            url = urlparse(self.path)
+            rota = url.path.rstrip('/')
+            dados = _ler_json(self)
+            if rota.endswith('/login'):
+                res, erro = fazer_login(dados.get('username'), dados.get('password'))
+                if erro:
+                    return self._erro(401, erro)
+                return self._responder(200, json.dumps(res, ensure_ascii=False), 'application/json; charset=utf-8')
+
+            sessao = verificar_token(_bearer_token(self))
+            if not sessao:
+                return self._erro(401, 'Sessão expirada ou inválida.')
+
+            if rota.endswith('/alterar_password'):
+                atual = dados.get('password_atual') or ''
+                nova = dados.get('password_nova') or ''
+                if len(nova) < 6:
+                    return self._erro(400, 'A nova palavra-passe deve ter pelo menos 6 caracteres.')
+                with ligar() as con, con.cursor() as cur:
+                    cur.execute('SELECT password_hash FROM powerbi.utilizadores WHERE id = %s', (sessao['id'],))
+                    r = cur.fetchone()
+                    if not r or not verify_password(atual, r[0]):
+                        return self._erro(403, 'Palavra-passe actual incorrecta.')
+                    cur.execute('UPDATE powerbi.utilizadores SET password_hash = %s WHERE id = %s',
+                                (hash_password(nova), sessao['id']))
+                    con.commit()
+                return self._responder(200, json.dumps({'ok': True}), 'application/json; charset=utf-8')
+
+            if sessao.get('perfil') != 'admin':
+                return self._erro(403, 'Acesso reservado ao administrador.')
+
+            if rota.endswith('/admin/projeto'):
+                res, erro = admin_guardar_projeto(dados)
+                if erro:
+                    return self._erro(400, erro)
+                return self._responder(200, json.dumps(res, ensure_ascii=False), 'application/json; charset=utf-8')
+
+            if rota.endswith('/admin/utilizador'):
+                res, erro = admin_guardar_utilizador(dados)
+                if erro:
+                    return self._erro(400, erro)
+                return self._responder(200, json.dumps(res, ensure_ascii=False), 'application/json; charset=utf-8')
+
+            return self._erro(404, 'Rota não encontrada')
+        except Exception as e:  # noqa: BLE001
+            self._erro(500, f'{type(e).__name__}: {e}')
+
     def do_GET(self):
         try:
             url = urlparse(self.path)
+            rota = url.path.rstrip('/')
             p = {k: v[0] for k, v in parse_qs(url.query).items()}
-            if p.get('acao') == 'estado' or url.path.rstrip('/').endswith('/estado'):
+            if rota.endswith('/sessao'):
+                sessao = verificar_token(_bearer_token(self))
+                if not sessao:
+                    return self._erro(401, 'Sessão expirada ou inválida.')
+                return self._responder(200, json.dumps({'ok': True, 'sessao': sessao}, ensure_ascii=False),
+                                       'application/json; charset=utf-8')
+            if rota.endswith('/admin/dados'):
+                sessao = verificar_token(_bearer_token(self))
+                if not sessao or sessao.get('perfil') != 'admin':
+                    return self._erro(403, 'Acesso reservado ao administrador.')
+                return self._responder(200, json.dumps(admin_listar(), ensure_ascii=False),
+                                       'application/json; charset=utf-8')
+            if p.get('acao') == 'estado' or rota.endswith('/estado'):
                 return self._responder(200, json.dumps(estado(), ensure_ascii=False),
                                        'application/json; charset=utf-8')
             esperada = os.environ.get('POWERBI_API_KEY', '')

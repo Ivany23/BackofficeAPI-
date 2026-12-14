@@ -24,10 +24,19 @@
     </div>
     <div class="seg" id="meses" role="tablist" aria-label="Escolher o mês" hidden><span class="seg-pol" aria-hidden="true"></span></div>
     <div class="barra-acoes">
-      <button class="vidro-btn icone" id="sair" type="button" title="Trancar (esquecer a chave neste browser)" aria-label="Trancar" hidden>
-        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <select id="f-projeto" class="sel-proj" aria-label="Projeto" hidden></select>
+      <span class="etiqueta user-pill" id="user-badge" hidden></span>
+      <button class="vidro-btn" id="btn-admin" type="button" title="Gerir utilizadores e projetos" hidden>
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <span>Gestão</span>
       </button>
-      <a class="vidro-btn" href="documentacao.html">
+      <button class="vidro-btn icone" id="btn-pass" type="button" title="Alterar palavra-passe" aria-label="Alterar palavra-passe" hidden>
+        <svg viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4"/></svg>
+      </button>
+      <button class="vidro-btn icone" id="sair" type="button" title="Terminar sessão" aria-label="Terminar sessão" hidden>
+        <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </button>
+      <a class="vidro-btn" href="documentacao.html" id="link-doc">
         <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></svg>
         <span>Documentação</span>
       </a>
@@ -36,12 +45,13 @@
 </header>
 
 <div class="folha" id="folha" hidden>
-  <form class="folha-card vidro" id="form-chave" autocomplete="off">
+  <form class="folha-card vidro" id="form-login" autocomplete="on">
     <span class="logo grande" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2l2.5 5.3 5.8.6-4.4 3.9 1.3 5.7L12 15.8l-5.2 2.9 1.3-5.7-4.4-3.9 5.8-.6z"/></svg></span>
     <h1>Heineken Retail Audit</h1>
-    <p>Cole a chave da API (a mesma do Power BI) para abrir o dashboard. Os dados abrem neste browser e a chave fica guardada só aqui.</p>
-    <input id="chave" type="password" placeholder="Chave da API" aria-label="Chave da API" required>
-    <button type="submit" class="primario" id="abrir">Abrir dashboard</button>
+    <p>Inicie sessão com o seu username (ex: <code>nome.sobrenome</code>) e palavra-passe.</p>
+    <input id="username" type="text" placeholder="Username (ex: ivany.massinga)" aria-label="Username" autocomplete="username" required>
+    <input id="password" type="password" placeholder="Palavra-passe" aria-label="Palavra-passe" autocomplete="current-password" required>
+    <button type="submit" class="primario" id="abrir">Entrar</button>
     <p class="folha-msg" id="msg" aria-live="polite"></p>
   </form>
 </div>
@@ -127,6 +137,121 @@
   <a href="#equipa" data-s="equipa"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 6M17.5 14.2a5 5 0 0 1 3 4.8"/></svg><span>Equipa</span></a>
   <a href="#produtos" data-s="produtos"><svg viewBox="0 0 24 24"><path d="M9 3h6v4l1.5 2.5V20a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V9.5L9 7z"/><path d="M7.5 13h9"/></svg><span>Produtos</span></a>
 </nav>
+
+<main id="app-auditor" hidden>
+  <section id="aud-resumo" class="bloco-sec">
+    <div class="titulo-grande">
+      <div>
+        <p class="sobre" id="aud-sobre">—</p>
+        <h1 id="aud-titulo">—</h1>
+      </div>
+      <p class="estado-dados" id="aud-estado-dados"></p>
+    </div>
+    <div class="kpis" id="aud-kpis"></div>
+  </section>
+
+  <section id="aud-assid" class="bloco-sec">
+    <div class="cab"><div><h2>Assiduidade &amp; Leituras diárias</h2><p id="aud-assid-info">—</p></div>
+      <div class="legenda"><span><i class="pt done"></i>Audit done</span><span><i class="pt nd"></i>Audit not done</span></div></div>
+    <div class="cartao faltas-box" id="aud-faltas-box"></div>
+    <div class="sem-cards" id="aud-semanas" style="margin-top:14px"></div>
+    <div class="cartao" style="margin-top:14px">
+      <div class="cab-mini"><h3>Leituras por dia</h3><p id="aud-dias-info">—</p></div>
+      <div class="colunas" id="aud-dias"></div>
+    </div>
+  </section>
+
+  <section id="aud-hist" class="bloco-sec">
+    <div class="cab"><div><h2>Histórico de leituras</h2><p id="aud-hist-info">—</p></div>
+      <div class="filtros">
+        <input id="aud-busca" type="search" class="busca-inp" placeholder="Pesquisar loja, SEM ID ou província…" aria-label="Pesquisar leituras">
+        <select id="aud-f-estado" aria-label="Filtrar por estado">
+          <option value="todos">Todos os estados</option>
+          <option value="done">Audit done</option>
+          <option value="nd">Audit not done</option>
+        </select>
+      </div>
+    </div>
+    <div class="cartao tabela-cartao"><div class="rolar"><table class="eq" id="aud-tabela"></table></div></div>
+  </section>
+
+  <section id="aud-mapa-sec" class="bloco-sec">
+    <div class="cab"><div><h2>Mapa das minhas lojas</h2><p id="aud-mapa-info">—</p></div></div>
+    <div class="cartao mapa-cartao"><div id="aud-mapa" class="mapa-div" role="region" aria-label="Mapa das minhas lojas"></div></div>
+  </section>
+
+  <p class="rodape" id="aud-rodape"></p>
+</main>
+
+<nav class="tabbar vidro" id="tabbar-auditor" aria-label="Secções do auditor" hidden>
+  <a href="#aud-resumo" data-s="aud-resumo"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg><span>Resumo</span></a>
+  <a href="#aud-assid" data-s="aud-assid"><svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20v-7M20 20V8"/></svg><span>Assiduidade</span></a>
+  <a href="#aud-hist" data-s="aud-hist"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Histórico</span></a>
+  <a href="#aud-mapa-sec" data-s="aud-mapa-sec"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg><span>Mapa</span></a>
+</nav>
+
+<div class="modal-fundo" id="modal-admin" hidden>
+  <div class="modal-card vidro">
+    <div class="modal-cab">
+      <h2>Gestão de Utilizadores e Projetos</h2>
+      <button type="button" class="vidro-btn icone" id="fechar-admin" aria-label="Fechar">✕</button>
+    </div>
+    <div class="modal-corpo">
+      <div class="admin-col">
+        <div class="cab-mini"><h3>Utilizadores</h3><p>Admin, Supervisores (vários projetos) e Auditores (vários projetos)</p></div>
+        <form id="form-user" class="admin-form">
+          <div class="form-grid">
+            <input id="u-username" type="text" placeholder="Username (ex: ivany.massinga)" required>
+            <input id="u-nome" type="text" placeholder="Nome completo" required>
+            <select id="u-perfil">
+              <option value="auditor">Auditor</option>
+              <option value="supervisor">Supervisor</option>
+              <option value="admin">Administrador</option>
+            </select>
+            <input id="u-auditor-nome" type="text" placeholder="Nome nos relatórios (se auditor)">
+            <input id="u-pass" type="password" placeholder="Palavra-passe (obrigatória ao criar)">
+            <label class="chk-inline"><input id="u-ativo" type="checkbox" checked> Ativo</label>
+          </div>
+          <div class="proj-checks" id="u-projetos"></div>
+          <div class="form-acoes">
+            <button type="submit" class="primario btn-sm">Guardar utilizador</button>
+            <button type="button" class="vidro-btn" id="u-limpar">Limpar</button>
+            <span class="folha-msg" id="u-msg"></span>
+          </div>
+        </form>
+        <div class="rolar" style="max-height:260px;margin-top:12px">
+          <table class="eq" id="admin-users-tbl"></table>
+        </div>
+      </div>
+      <div class="admin-col" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--linha)">
+        <div class="cab-mini"><h3>Projetos</h3><p>Adicione novos projetos para associar a supervisores e auditores</p></div>
+        <form id="form-proj" class="admin-form">
+          <div class="form-grid">
+            <input id="p-codigo" type="text" placeholder="Código (ex: heineken)" required>
+            <input id="p-nome" type="text" placeholder="Nome do projeto" required>
+            <label class="chk-inline"><input id="p-ativo" type="checkbox" checked> Ativo</label>
+            <button type="submit" class="primario btn-sm">Guardar projeto</button>
+          </div>
+          <span class="folha-msg" id="p-msg"></span>
+        </form>
+        <div id="admin-projs-list" class="projs-tags" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-fundo" id="modal-pass" hidden>
+  <form class="folha-card vidro" id="form-pass">
+    <h2>Alterar palavra-passe</h2>
+    <input id="pass-atual" type="password" placeholder="Palavra-passe actual" required>
+    <input id="pass-nova" type="password" placeholder="Nova palavra-passe (mín. 6 caracteres)" required>
+    <div style="display:flex;gap:8px;justify-content:center">
+      <button type="submit" class="primario" style="flex:1">Guardar</button>
+      <button type="button" class="vidro-btn" id="fechar-pass">Cancelar</button>
+    </div>
+    <p class="folha-msg" id="pass-msg"></p>
+  </form>
+</div>
 
 <div id="dica" class="dica vidro" role="tooltip" hidden></div>
 
