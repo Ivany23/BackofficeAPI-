@@ -48,8 +48,8 @@
   <form class="folha-card vidro" id="form-login" autocomplete="on">
     <span class="logo grande" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2l2.5 5.3 5.8.6-4.4 3.9 1.3 5.7L12 15.8l-5.2 2.9 1.3-5.7-4.4-3.9 5.8-.6z"/></svg></span>
     <h1>Heineken Retail Audit</h1>
-    <p>Inicie sessão com o seu username (ex: <code>nome.sobrenome</code>) e palavra-passe.</p>
-    <input id="username" type="text" placeholder="Username (ex: ivany.massinga)" aria-label="Username" autocomplete="username" required>
+    <p>Inicie sessão com o seu username e palavra-passe.</p>
+    <input id="username" type="text" placeholder="Username" aria-label="Username" autocomplete="username" required>
     <input id="password" type="password" placeholder="Palavra-passe" aria-label="Palavra-passe" autocomplete="current-password" required>
     <button type="submit" class="primario" id="abrir">Entrar</button>
     <p class="folha-msg" id="msg" aria-live="polite"></p>
@@ -120,12 +120,6 @@
     </div>
   </section>
 
-  <section id="produtos" class="bloco-sec">
-    <div class="cab"><div><h2>Produtos Heineken</h2><p>Disponibilidade nas lojas e preço unitário médio (PAP)</p></div>
-      <div class="legenda"><span><i class="pt on"></i>On shelf</span><span><i class="pt oos"></i>Out of stock</span><span><i class="pt ns"></i>Not stocked</span></div></div>
-    <div class="cartao"><div class="prods" id="prods"></div></div>
-  </section>
-
   <p class="rodape" id="rodape"></p>
 </main>
 
@@ -135,7 +129,6 @@
   <a href="#analise" data-s="analise"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6 6"/></svg><span>Análise</span></a>
   <a href="#mapa-sec" data-s="mapa-sec"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg><span>Mapa</span></a>
   <a href="#equipa" data-s="equipa"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 6M17.5 14.2a5 5 0 0 1 3 4.8"/></svg><span>Equipa</span></a>
-  <a href="#produtos" data-s="produtos"><svg viewBox="0 0 24 24"><path d="M9 3h6v4l1.5 2.5V20a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V9.5L9 7z"/><path d="M7.5 13h9"/></svg><span>Produtos</span></a>
 </nav>
 
 <main id="app-auditor" hidden>

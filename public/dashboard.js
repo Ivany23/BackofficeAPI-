@@ -173,7 +173,7 @@
   function mudarMes() {
     M = D.meses[iMes];
     filtro.sem = -1; filtro.aud = -1; filtro.prov = -1;
-    resumo(); semanas(); donuts(); equipa(); provincias(); produtos(); filtrosMapa(); desenharMapa(true);
+    resumo(); semanas(); donuts(); equipa(); provincias(); filtrosMapa(); desenharMapa(true);
     document.querySelectorAll('.bloco-sec').forEach(s => { s.style.animation = 'none'; void s.offsetWidth; s.style.animation = ''; });
   }
 
@@ -349,25 +349,6 @@
       const [n, v, d] = P[+b.dataset.i];
       comDica(b, `<b>${esc(n)}</b><br><span class="linha-d"><i class="pt done"></i>Done: <b>${fmt(d)}</b> (${pct(d, v)})</span><span class="linha-d"><i class="pt nd"></i>Not done: <b>${fmt(v - d)}</b></span>`);
       b.addEventListener('click', () => { filtro.prov = +b.dataset.i; filtrosMapa(); desenharMapa(true); $('mapa-sec').scrollIntoView({ behavior: 'smooth' }); });
-    });
-  }
-
-  /* ---------------- produtos ---------------- */
-  function produtos() {
-    const P = M.produtos;
-    if (!P.length) { $('prods').innerHTML = '<p class="muted">Sem leituras PAP de produtos Heineken neste mês.</p>'; return; }
-    $('prods').innerHTML = P.map((p, i) => {
-      const t = p.on + p.oos + p.ns;
-      const seg = (v, cor) => v ? `<i style="flex:${v};background:var(${cor})">${100 * v / t >= 9 ? pct(v, t) : ''}</i>` : '';
-      return `<div class="pr" data-i="${i}"><div class="pr-nome" title="${esc(p.produto)}">${esc(p.produto)}<small>${fmt(t)} leituras</small></div>
-        <div class="pr-b">${seg(p.on, '--on')}${seg(p.oos, '--oos')}${seg(p.ns, '--ns')}</div>
-        <div class="pr-p">${p.preco != null ? `<b>${p.preco.toFixed(1).replace('.', ',')} MT</b><small>média de ${fmt(p.preco_n)} preços</small>` : '<small>sem preço unitário</small>'}</div></div>`;
-    }).join('');
-    $('prods').querySelectorAll('.pr').forEach(el => {
-      const p = P[+el.dataset.i], t = p.on + p.oos + p.ns;
-      comDica(el.querySelector('.pr-b'), `<b>${esc(p.produto)}</b><br><span class="linha-d"><i class="pt on"></i>On shelf: <b>${fmt(p.on)}</b> (${pct(p.on, t, 1)})</span>
-        <span class="linha-d"><i class="pt oos"></i>Out of stock: <b>${fmt(p.oos)}</b> (${pct(p.oos, t, 1)})</span><span class="linha-d"><i class="pt ns"></i>Not stocked: <b>${fmt(p.ns)}</b> (${pct(p.ns, t, 1)})</span>
-        ${p.preco != null ? `Preço unitário: ${fmt(p.preco_min)}–${fmt(p.preco_max)} MT` : ''}`);
     });
   }
 
