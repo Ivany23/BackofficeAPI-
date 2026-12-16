@@ -13,6 +13,7 @@ from pathlib import Path
 import psycopg2
 
 from api.auth import gerar_username, hash_password
+from api.powerbi import _garantir_cor
 
 AQUI = Path(__file__).resolve().parent
 
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS powerbi.projetos (
     codigo VARCHAR(50) UNIQUE NOT NULL,
     nome VARCHAR(120) NOT NULL,
     ativo BOOLEAN NOT NULL DEFAULT TRUE,
+    cor VARCHAR(7) NOT NULL DEFAULT '#f26a1b',
     criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -76,11 +78,12 @@ def main():
     carregar_env()
     with psycopg2.connect(os.environ['NEON_POWERBI_URL'], connect_timeout=15) as con, con.cursor() as cur:
         cur.execute(DDL)
+        _garantir_cor(cur)  # bases antigas: acrescenta a coluna cor (Heineken verde, restantes laranja)
 
         # 1. Projeto Heineken
         cur.execute("""
-            INSERT INTO powerbi.projetos (codigo, nome, ativo)
-            VALUES ('heineken', 'Heineken Retail Audit', TRUE)
+            INSERT INTO powerbi.projetos (codigo, nome, ativo, cor)
+            VALUES ('heineken', 'Heineken Retail Audit', TRUE, '#178a4c')
             ON CONFLICT (codigo) DO UPDATE SET nome = EXCLUDED.nome
             RETURNING id
         """)

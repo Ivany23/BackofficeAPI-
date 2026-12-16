@@ -151,12 +151,38 @@ def _bearer_token(req):
     return ''
 
 
+COR_PADRAO = '#f26a1b'   # laranja Campo360 (projetos sem cor propria)
+COR_PROJETOS = {'heineken': '#178a4c'}
+_COR_OK = False
+
+
+def _garantir_cor(cur):
+    """Cria a coluna powerbi.projetos.cor se ainda nao existir (uma vez por processo)."""
+    global _COR_OK
+    if _COR_OK:
+        return
+    cur.execute("""SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'powerbi' AND table_name = 'projetos' AND column_name = 'cor'""")
+    if not cur.fetchone():
+        cur.execute(f"ALTER TABLE powerbi.projetos ADD COLUMN IF NOT EXISTS cor VARCHAR(7) NOT NULL DEFAULT '{COR_PADRAO}'")
+        for codigo, cor in COR_PROJETOS.items():
+            cur.execute('UPDATE powerbi.projetos SET cor = %s WHERE codigo = %s', (cor, codigo))
+        cur.connection.commit()
+    _COR_OK = True
+
+
+def _cor_valida(v):
+    v = (v or '').strip().lower()
+    return v if len(v) == 7 and v[0] == '#' and all(c in '0123456789abcdef' for c in v[1:]) else COR_PADRAO
+
+
 def _projetos_utilizador(cur, uid, perfil):
+    _garantir_cor(cur)
     if perfil == 'admin':
-        cur.execute('SELECT id, codigo, nome FROM powerbi.projetos WHERE ativo = TRUE ORDER BY id')
+        cur.execute('SELECT id, codigo, nome, cor FROM powerbi.projetos WHERE ativo = TRUE ORDER BY id')
     elif perfil == 'supervisor':
         cur.execute("""
-            SELECT p.id, p.codigo, p.nome
+            SELECT p.id, p.codigo, p.nome, p.cor
             FROM powerbi.projetos p
             JOIN powerbi.supervisor_projetos sp ON sp.projeto_id = p.id
             WHERE sp.utilizador_id = %s AND p.ativo = TRUE
@@ -164,13 +190,13 @@ def _projetos_utilizador(cur, uid, perfil):
         """, (uid,))
     else:
         cur.execute("""
-            SELECT p.id, p.codigo, p.nome
+            SELECT p.id, p.codigo, p.nome, p.cor
             FROM powerbi.projetos p
             JOIN powerbi.auditor_projetos ap ON ap.projeto_id = p.id
             WHERE ap.utilizador_id = %s AND p.ativo = TRUE
             ORDER BY p.id
         """, (uid,))
-    return [{'id': r[0], 'codigo': r[1], 'nome': r[2]} for r in cur.fetchall()]
+    return [{'id': r[0], 'codigo': r[1], 'nome': r[2], 'cor': r[3]} for r in cur.fetchall()]
 
 
 def fazer_login(username, password):
@@ -208,8 +234,9 @@ def fazer_login(username, password):
 
 def admin_listar():
     with ligar() as con, con.cursor() as cur:
-        cur.execute('SELECT id, codigo, nome, ativo FROM powerbi.projetos ORDER BY id')
-        projetos = [{'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3]} for r in cur.fetchall()]
+        _garantir_cor(cur)
+        cur.execute('SELECT id, codigo, nome, ativo, cor FROM powerbi.projetos ORDER BY id')
+        projetos = [{'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3], 'cor': r[4]} for r in cur.fetchall()]
         cur.execute("""
             SELECT u.id, u.username, u.nome_completo, u.auditor_nome, u.perfil, u.ativo
             FROM powerbi.utilizadores u
@@ -238,18 +265,20 @@ def admin_guardar_projeto(dados):
     codigo = (dados.get('codigo') or '').strip().lower()
     nome = (dados.get('nome') or '').strip()
     ativo = bool(dados.get('ativo', True))
+    cor = _cor_valida(dados.get('cor'))
     if not codigo or not nome:
         return None, 'Código e nome do projeto são obrigatórios.'
     with ligar() as con, con.cursor() as cur:
+        _garantir_cor(cur)
         cur.execute("""
-            INSERT INTO powerbi.projetos (codigo, nome, ativo)
-            VALUES (%s, %s, %s)
-            ON CONFLICT (codigo) DO UPDATE SET nome = EXCLUDED.nome, ativo = EXCLUDED.ativo
-            RETURNING id, codigo, nome, ativo
-        """, (codigo, nome, ativo))
+            INSERT INTO powerbi.projetos (codigo, nome, ativo, cor)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (codigo) DO UPDATE SET nome = EXCLUDED.nome, ativo = EXCLUDED.ativo, cor = EXCLUDED.cor
+            RETURNING id, codigo, nome, ativo, cor
+        """, (codigo, nome, ativo, cor))
         r = cur.fetchone()
         con.commit()
-    return {'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3]}, None
+    return {'id': r[0], 'codigo': r[1], 'nome': r[2], 'ativo': r[3], 'cor': r[4]}, None
 
 
 def admin_guardar_utilizador(dados):

@@ -63,7 +63,16 @@
     return JSON.parse(txt);
   }
 
+  /* ---------------- cor do projeto (laranja Campo360 por defeito) ---------------- */
+  const COR_PADRAO = '#f26a1b';
+  const corDe = p => (/^#[0-9a-f]{6}$/i.test(p?.cor || '') ? p.cor : (p?.codigo === 'heineken' ? '#178a4c' : COR_PADRAO));
+  function aplicarProjeto(p) {
+    document.documentElement.style.setProperty('--proj', corDe(p));
+    $('marca-proj').textContent = p?.nome || 'Auditorias de campo';
+  }
+
   function prepararCabecalho(u) {
+    $('barra').hidden = false;
     const papel = u.perfil === 'admin' ? 'Administrador' : u.perfil === 'supervisor' ? 'Supervisor' : 'Auditor';
     $('user-badge').textContent = `${u.nome_completo} · ${papel}`;
     $('user-badge').hidden = false;
@@ -75,9 +84,11 @@
     if (u.projetos?.length) {
       $('f-projeto').innerHTML = u.projetos.map(p => `<option value="${esc(p.codigo)}">${esc(p.nome)}</option>`).join('');
       $('f-projeto').hidden = false;
+      $('f-projeto').onchange = () => aplicarProjeto(u.projetos.find(p => p.codigo === $('f-projeto').value));
     } else {
       $('f-projeto').hidden = true;
     }
+    aplicarProjeto(u.projetos?.[0]);
   }
 
   async function entrarComSessao(s) {
@@ -115,6 +126,7 @@
       await entrarComSessao(res);
     } catch (e) {
       $('folha').hidden = false;
+      $('barra').hidden = true;
       msg.className = 'folha-msg erro';
       msg.textContent = e.message;
       if (e.chave) gravarSessao(null);
@@ -575,7 +587,13 @@
     $('u-projetos').innerHTML = '<span style="font-size:12.5px;color:var(--muted);width:100%">Projetos associados (para Supervisor / Auditor):</span>' +
       projetos.map(p => `<label class="chk-inline"><input type="checkbox" name="u-proj" value="${p.id}"> ${esc(p.nome)}</label>`).join('');
     $('admin-projs-list').innerHTML = projetos.map(p =>
-      `<span class="etiqueta">${esc(p.codigo)} — ${esc(p.nome)} ${p.ativo ? '' : '(inativo)'}</span>`).join('');
+      `<span class="etiqueta" data-p="${p.id}" title="Clique para editar"><i class="proj-ponto" style="background:${corDe(p)}"></i>${esc(p.codigo)} — ${esc(p.nome)} ${p.ativo ? '' : '(inativo)'}</span>`).join('');
+    $('admin-projs-list').querySelectorAll('[data-p]').forEach(t => t.addEventListener('click', () => {
+      const p = projetos.find(x => x.id === +t.dataset.p);
+      if (!p) return;
+      $('p-codigo').value = p.codigo; $('p-nome').value = p.nome; $('p-cor').value = corDe(p); $('p-ativo').checked = p.ativo;
+      $('p-msg').className = 'folha-msg'; $('p-msg').textContent = `A editar ${p.codigo}`;
+    }));
     $('admin-users-tbl').innerHTML = `<thead><tr><th>Username</th><th>Nome</th><th>Perfil</th><th>Projetos</th><th>Estado</th><th></th></tr></thead><tbody>` +
       utilizadores.map(u => {
         const pNomes = u.perfil === 'admin' ? 'Todos' : (u.projetos.map(id => projetos.find(p => p.id === id)?.nome || id).join(', ') || '—');
@@ -646,11 +664,11 @@
     try {
       await apiAuth('/api/admin/projeto', {
         method: 'POST',
-        body: JSON.stringify({ codigo: $('p-codigo').value.trim(), nome: $('p-nome').value.trim(), ativo: $('p-ativo').checked }),
+        body: JSON.stringify({ codigo: $('p-codigo').value.trim(), nome: $('p-nome').value.trim(), cor: $('p-cor').value, ativo: $('p-ativo').checked }),
       });
       ADMIN_CACHE = await apiAuth('/api/admin/dados');
       renderAdmin();
-      $('form-proj').reset(); $('p-ativo').checked = true;
+      $('form-proj').reset(); $('p-ativo').checked = true; $('p-cor').value = COR_PADRAO;
       msg.textContent = 'Projeto guardado.';
     } catch (err) { msg.className = 'folha-msg erro'; msg.textContent = err.message; }
   });
@@ -674,7 +692,7 @@
   /* ---------------- inicio ---------------- */
   const sGuardada = lerSessao();
   if (sGuardada) {
-    entrarComSessao(sGuardada).catch(() => { gravarSessao(null); $('folha').hidden = false; $('username').focus(); });
+    entrarComSessao(sGuardada).catch(() => { gravarSessao(null); $('barra').hidden = true; $('folha').hidden = false; $('username').focus(); });
   } else {
     $('folha').hidden = false;
     $('username').focus();
